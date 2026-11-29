@@ -37,6 +37,7 @@ var upgrader = func() websocket.Upgrader {
 // terminalSession implements PtyHandler
 type terminalSession struct {
 	ctx            context.Context
+	cancel         context.CancelFunc
 	wsConn         *websocket.Conn
 	sizeChan       chan remotecommand.TerminalSize
 	doneChan       chan struct{}
@@ -85,8 +86,10 @@ func newTerminalSession(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return nil, err
 	}
+	sessionCtx, cancel := context.WithCancel(ctx)
 	session := &terminalSession{
-		ctx:            ctx,
+		ctx:            sessionCtx,
+		cancel:         cancel,
 		wsConn:         conn,
 		sizeChan:       make(chan remotecommand.TerminalSize),
 		doneChan:       make(chan struct{}),
@@ -100,6 +103,9 @@ func newTerminalSession(ctx context.Context, w http.ResponseWriter, r *http.Requ
 
 // Done close the done channel.
 func (t *terminalSession) Done() {
+	if t.cancel != nil {
+		t.cancel()
+	}
 	close(t.doneChan)
 }
 
@@ -112,6 +118,9 @@ func (t *terminalSession) StartKeepalives(dur time.Duration) {
 			err := t.Ping()
 			if err != nil {
 				log.Errorf("ping error: %v", err)
+				if t.cancel != nil {
+					t.cancel()
+				}
 				return
 			}
 		case <-t.doneChan:
@@ -209,6 +218,9 @@ func (t *terminalSession) Read(p []byte) (int, error) {
 	_, message, err := t.wsConn.ReadMessage()
 	t.readLock.Unlock()
 	if err != nil {
+		if t.cancel != nil {
+			t.cancel()
+		}
 		if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
 			log.Errorf("unexpected closer error: %v", err)
 			return copy(p, EndOfTransmission), err

@@ -247,12 +247,15 @@ func (s *terminalHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if slices.Contains(s.allowedShells, shell) {
 		cmd := []string{shell}
-		err = startProcess(ctx, kubeClientset, config, namespace, podName, container, cmd, session)
+		err = startProcess(session.ctx, kubeClientset, config, namespace, podName, container, cmd, session)
 	} else {
 		// No shell given or the given shell was not allowed: try the configured shells until one succeeds or all fail.
 		for _, testShell := range s.allowedShells {
+			if session.ctx.Err() != nil {
+				break
+			}
 			cmd := []string{testShell}
-			if err = startProcess(ctx, kubeClientset, config, namespace, podName, container, cmd, session); err == nil {
+			if err = startProcess(session.ctx, kubeClientset, config, namespace, podName, container, cmd, session); err == nil {
 				break
 			}
 		}
